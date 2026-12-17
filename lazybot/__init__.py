@@ -19,9 +19,6 @@ from typing import Union, Optional, AsyncGenerator
 from pyrogram import types
 from aiohttp import web
 
-from pyrogram import Client
-from info import *
-
 
 class LazyPrincessXBot(Client):
 
@@ -31,7 +28,7 @@ class LazyPrincessXBot(Client):
             api_id=API_ID,
             api_hash=API_HASH,
             bot_token=BOT_TOKEN,
-            workers=50,
+            workers=WORKERS,
             plugins={"root": "plugins"},
             sleep_threshold=5,
         )

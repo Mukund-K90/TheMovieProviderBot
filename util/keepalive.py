@@ -1,22 +1,18 @@
-#Thanks @DeletedFromEarth for helping in this journey 
 import asyncio
 import logging
 import aiohttp
-import traceback
-from info import *
+from info import URL, PING_INTERVAL
 
 
 async def ping_server():
-    sleep_time = PING_INTERVAL
+    """Ping our own public URL so free hosts (Render free tier) do not put the service to sleep."""
     while True:
-        await asyncio.sleep(sleep_time)
+        await asyncio.sleep(PING_INTERVAL)
         try:
-            async with aiohttp.ClientSession(
-                timeout=aiohttp.ClientTimeout(total=10)
-            ) as session:
-                async with session.get(URL) as resp:
-                    logging.info("Pinged server with response: {}".format(resp.status))
-        except TimeoutError:
-            logging.warning("Couldn't connect to the site URL..!")
-        except Exception:
-            traceback.print_exc()
+            async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15)) as session:
+                async with session.get(URL + "health") as resp:
+                    logging.info("Keep-alive ping -> %s", resp.status)
+        except asyncio.TimeoutError:
+            logging.warning("Keep-alive: could not reach %s (timeout)", URL)
+        except Exception as e:
+            logging.warning("Keep-alive error: %s", e)

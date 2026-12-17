@@ -1,12 +1,13 @@
-FROM python:3.10.8-slim-buster
+FROM python:3.10-slim-bookworm
 
-RUN apt update && apt upgrade -y
-RUN apt install git -y
-COPY requirements.txt /requirements.txt
+ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
+RUN apt-get update && apt-get install -y --no-install-recommends git gcc build-essential \
+    && rm -rf /var/lib/apt/lists/*
 
-RUN cd /
-RUN pip3 install -U pip && pip3 install -U -r requirements.txt
-RUN mkdir /TheMovieProviderBot
-WORKDIR /TheMovieProviderBot
-COPY start.sh /start.sh
-CMD ["/bin/bash", "/start.sh"]
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install -U pip && pip install -r requirements.txt
+
+# Use the code from THIS repository (the old image cloned the original author's repo instead)
+COPY . .
+CMD ["python3", "bot.py"]

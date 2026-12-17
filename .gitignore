@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+*.session
+*.session-journal
+*.log
+TELEGRAM BOT.LOG
+.env
+venv/
+.pytest_cache/

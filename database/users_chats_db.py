@@ -2,6 +2,8 @@
 import motor.motor_asyncio
 from info import DATABASE_NAME, DATABASE_URI, IMDB, IMDB_TEMPLATE, MELCOW_NEW_USERS, P_TTI_SHOW_OFF, SINGLE_BUTTON, SPELL_CHECK_REPLY, PROTECT_CONTENT, AUTO_DELETE, MAX_BTN, AUTO_FFILTER, SHORTLINK_API, SHORTLINK_URL, IS_SHORTLINK, TUTORIAL, IS_TUTORIAL
 import datetime
+import random
+import string
 import pytz
 
 class Database:
@@ -13,6 +15,10 @@ class Database:
         self.grp = self.db.groups
         self.users = self.db.uersz
         self.req = self.db.requests
+        self.plans = self.db.plans
+        self.payments = self.db.payments
+        self.counters = self.db.counters
+        self.bsettings = self.db.bot_settings
         
     async def find_join_req(self, id):
         return bool(await self.req.find_one({'id': id}))
@@ -171,17 +177,9 @@ class Database:
         user_data = await self.get_user(user_id)
         if user_data:
             expiry_time = user_data.get("expiry_time")
-            if expiry_time is None:
-                # User previously used the free trial, but it has ended.
-                return False
-            elif isinstance(expiry_time, datetime.datetime) and datetime.datetime.now() <= expiry_time:
+            if isinstance(expiry_time, datetime.datetime) and datetime.datetime.utcnow() <= expiry_time:
                 return True
-            else:
-                await self.users.update_one({"id": user_id}, {"$set": {"expiry_time": None}})
         return False
-        
-    async def update_user(self, user_data):
-        await self.users.update_one({"id": user_data["id"]}, {"$set": user_data}, upsert=True)
 
     async def update_one(self, filter_query, update_data):
         try:
@@ -214,8 +212,138 @@ class Database:
         #await set_free_trial_status(user_id)
         user_id = user_id
         seconds = 5*60         
-        expiry_time = datetime.datetime.now() + datetime.timedelta(seconds=seconds)
+        expiry_time = datetime.datetime.utcnow() + datetime.timedelta(seconds=seconds)
         user_data = {"id": user_id, "expiry_time": expiry_time, "has_free_trial": True}
         await self.users.update_one({"id": user_id}, {"$set": user_data}, upsert=True)
         
+    # ------------------------------------------------------------------
+    # Premium plans, payments & payment settings
+    # ------------------------------------------------------------------
+    async def ensure_indexes(self):
+        await self.plans.create_index("plan_id", unique=True)
+        await self.payments.create_index("payment_id", unique=True)
+        await self.payments.create_index([("user_id", 1), ("status", 1)])
+        await self.payments.create_index("rp_link_id")
+        await self.users.create_index("id")
+
+    async def _next_id(self, name):
+        doc = await self.counters.find_one_and_update(
+            {"_id": name}, {"$inc": {"seq": 1}}, upsert=True, return_document=True)
+        return doc["seq"]
+
+    # ---- plans
+    async def add_plan(self, name, price, days, features, description="", created_by=None):
+        plan_id = str(await self._next_id("plan"))
+        plan = dict(plan_id=plan_id, name=name, price=price, days=days, features=features,
+                    description=description, active=True, created_by=created_by,
+                    created_at=datetime.datetime.utcnow())
+        await self.plans.insert_one(plan)
+        return plan
+
+    async def get_plan(self, plan_id):
+        return await self.plans.find_one({"plan_id": str(plan_id)})
+
+    async def get_plans(self, only_active=True):
+        query = {"active": True} if only_active else {}
+        return [p async for p in self.plans.find(query).sort("price", 1)]
+
+    async def update_plan(self, plan_id, fields):
+        res = await self.plans.update_one({"plan_id": str(plan_id)}, {"$set": fields})
+        return res.matched_count == 1
+
+    async def delete_plan(self, plan_id):
+        res = await self.plans.delete_one({"plan_id": str(plan_id)})
+        return res.deleted_count == 1
+
+    # ---- payment settings (UPI id, QR, notes) editable by owner from Telegram
+    async def get_payment_settings(self):
+        return await self.bsettings.find_one({"_id": "payment"}) or {}
+
+    async def set_payment_setting(self, key, value):
+        await self.bsettings.update_one({"_id": "payment"}, {"$set": {key: value}}, upsert=True)
+
+    # ---- payments
+    @staticmethod
+    def _new_payment_id():
+        return "PAY" + "".join(random.choices(string.ascii_uppercase + string.digits, k=8))
+
+    async def create_payment(self, user_id, user_name, plan, method):
+        now = datetime.datetime.utcnow()
+        pay = dict(payment_id=self._new_payment_id(), user_id=user_id, user_name=user_name,
+                   plan_id=plan["plan_id"], plan_name=plan["name"], amount=plan["price"],
+                   days=plan["days"], method=method, status="created",
+                   created_at=now, updated_at=now)
+        await self.payments.insert_one(pay)
+        return pay
+
+    async def get_payment(self, payment_id):
+        return await self.payments.find_one({"payment_id": payment_id})
+
+    async def update_payment(self, payment_id, fields):
+        fields["updated_at"] = datetime.datetime.utcnow()
+        await self.payments.update_one({"payment_id": payment_id}, {"$set": fields})
+
+    async def transition_payment(self, payment_id, from_statuses, to_status, extra=None):
+        """Atomically move a payment to a new status. Returns the updated doc, or None if it
+        was not in one of `from_statuses` (prevents double approval / double activation)."""
+        fields = {"status": to_status, "updated_at": datetime.datetime.utcnow()}
+        fields.update(extra or {})
+        return await self.payments.find_one_and_update(
+            {"payment_id": payment_id, "status": {"$in": list(from_statuses)}},
+            {"$set": fields}, return_document=True)
+
+    async def get_awaiting_proof(self, user_id):
+        cutoff = datetime.datetime.utcnow() - datetime.timedelta(hours=6)
+        return await self.payments.find_one(
+            {"user_id": user_id, "status": "awaiting_proof", "updated_at": {"$gte": cutoff}},
+            sort=[("updated_at", -1)])
+
+    async def get_pending_payments(self, limit=20):
+        return [p async for p in self.payments.find({"status": "pending"}).sort("created_at", 1).limit(limit)]
+
+    async def get_user_payments(self, user_id, limit=10):
+        return [p async for p in self.payments.find({"user_id": user_id, "status": {"$ne": "created"}})
+                .sort("created_at", -1).limit(limit)]
+
+    async def activate_premium(self, user_id, days, plan_name=None):
+        """Give / extend premium. If the user is still premium the new days are added on top."""
+        now = datetime.datetime.utcnow()
+        user = await self.get_user(user_id)
+        base = now
+        if user and isinstance(user.get("expiry_time"), datetime.datetime) and user["expiry_time"] > now:
+            base = user["expiry_time"]
+        expiry = base + datetime.timedelta(days=days)
+        await self.users.update_one(
+            {"id": user_id},
+            {"$set": {"id": user_id, "expiry_time": expiry, "plan_name": plan_name, "reminded_for": None}},
+            upsert=True)
+        return expiry
+
+    async def sales_stats(self):
+        now = datetime.datetime.utcnow()
+        out = {}
+        for label, delta in (("today", 1), ("7d", 7), ("30d", 30), ("all", None)):
+            match = {"status": "approved"}
+            if delta:
+                match["updated_at"] = {"$gte": now - datetime.timedelta(days=delta)}
+            cur = self.payments.aggregate([
+                {"$match": match},
+                {"$group": {"_id": None, "count": {"$sum": 1}, "revenue": {"$sum": "$amount"}}}])
+            row = [r async for r in cur]
+            out[label] = (row[0]["count"], row[0]["revenue"]) if row else (0, 0)
+        by_plan = self.payments.aggregate([
+            {"$match": {"status": "approved"}},
+            {"$group": {"_id": "$plan_name", "count": {"$sum": 1}, "revenue": {"$sum": "$amount"}}},
+            {"$sort": {"revenue": -1}}])
+        out["by_plan"] = [r async for r in by_plan]
+        out["pending"] = await self.payments.count_documents({"status": "pending"})
+        out["premium_active"] = await self.users.count_documents({"expiry_time": {"$gt": now}})
+        return out
+
+    async def users_expiring_between(self, start, end):
+        return [u async for u in self.users.find({"expiry_time": {"$gt": start, "$lte": end}})]
+
+    async def users_expired(self, now):
+        return [u async for u in self.users.find({"expiry_time": {"$ne": None, "$lt": now}})]
+
 db = Database(DATABASE_URI, DATABASE_NAME)

@@ -2,7 +2,7 @@ import logging
 from pyrogram.errors import InputUserDeactivated, UserNotParticipant, FloodWait, UserIsBlocked, PeerIdInvalid
 from info import AUTH_CHANNEL, LONG_IMDB_DESCRIPTION, MAX_LIST_ELM, SHORTLINK_URL, SHORTLINK_API, IS_SHORTLINK, LOG_CHANNEL, TUTORIAL, GRP_LNK, CHNL_LNK, CUSTOM_FILE_CAPTION
 from imdb import Cinemagoer 
-import async
+import asyncio
 from pyrogram.types import Message, InlineKeyboardButton, InlineKeyboardMarkup
 from pyrogram.errors import FloodWait, UserIsBlocked, MessageNotModified, PeerIdInvalid
 from pyrogram import enums
@@ -154,7 +154,7 @@ async def broadcast_messages(user_id, message):
         await message.copy(chat_id=user_id)
         return True, "Success"
     except FloodWait as e:
-        await async.sleep(e.x)
+        await asyncio.sleep(e.x)
         return await broadcast_messages(user_id, message)
     except InputUserDeactivated:
         await db.delete_user(int(user_id))
@@ -179,7 +179,7 @@ async def broadcast_messages_group(chat_id, message):
             pass
         return True, "Success"
     except FloodWait as e:
-        await async.sleep(e.x)
+        await asyncio.sleep(e.x)
         return await broadcast_messages_group(chat_id, message)
     except Exception as e:
         return False, "Error"
@@ -633,6 +633,11 @@ async def get_seconds(time_string):
         return value, unit
 
     value, unit = extract_value_and_unit(time_string)
+    if not value:
+        return 0
+    unit = unit.strip().lower()
+    if unit.endswith('s') and unit != 's':   # accept "days", "hours", "mins", "months", "years"
+        unit = unit[:-1]
 
     if unit == 's':
         return value
@@ -673,7 +678,7 @@ async def send_all(bot, userid, files, ident, chat_id, user_name, query):
     if 'is_shortlink' in settings.keys():
         ENABLE_SHORTLINK = settings['is_shortlink']
     else:
-        await save_group_settings(message.chat.id, 'is_shortlink', False)
+        await save_group_settings(chat_id, 'is_shortlink', False)
         ENABLE_SHORTLINK = False
     try:
         if ENABLE_SHORTLINK:
@@ -721,6 +726,8 @@ async def send_all(bot, userid, files, ident, chat_id, user_name, query):
         
 async def get_cap(settings, remaining_seconds, files, query, total_results, search):
     # Aᴅᴅᴇᴅ Bʏ @creatorrio
+    # `query` can be a Message or a CallbackQuery; the caption templates below need the Message.
+    message = query if hasattr(query, "chat") else query.message
     if settings["imdb"]:
         IMDB_CAP = temp.IMDB_CAP.get(query.from_user.id)
         if IMDB_CAP:

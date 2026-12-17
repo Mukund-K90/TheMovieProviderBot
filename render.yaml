@@ -1,15 +1,40 @@
+# Render Blueprint - deploys THIS repository (push the project to your own GitHub first).
 services:
-  # A Docker web service
-  - type: web
-    name: TheMovieProviderBot
-    env: python
+  - type: web                      # a web service gives Render an open port + health check
+    name: movie-provider-bot
+    runtime: python
+    plan: free                     # free sleeps when idle -> use "starter" for a 24/7 bot (see README_DEPLOY.md)
+    region: singapore              # closest to India (also: oregon, frankfurt, ohio, virginia)
+    buildCommand: pip install -r requirements.txt
     startCommand: python3 bot.py
-    buildCommand: pip3 install -U -r requirements.txt
-    repo: https://github.com/HarshalPurohitEdits/TheMovieProviderBot.git # optional
-    region: oregon # optional (defaults to oregon)
-    plan: free # optional (defaults to starter)
-    branch: main # optional (defaults to master)
-    numInstances: 1 # optional (defaults to 1)
-    healthCheckPath: /
-
-#End of yaml
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION        # REQUIRED: motor 2.5 does not work on Python 3.11+
+        value: 3.10.13
+      - key: API_ID
+        sync: false
+      - key: API_HASH
+        sync: false
+      - key: BOT_TOKEN
+        sync: false
+      - key: DATABASE_URI
+        sync: false
+      - key: DATABASE_NAME
+        value: MovieBot
+      - key: ADMINS              # your numeric Telegram user id(s), space separated; first one = owner
+        sync: false
+      - key: CHANNELS            # channel ids to auto-index, space separated
+        sync: false
+      - key: LOG_CHANNEL
+        sync: false
+      - key: PREMIUM_LOGS        # channel/group where payment screenshots + approve buttons are sent (optional, defaults to LOG_CHANNEL)
+        sync: false
+      - key: UPI_ID              # optional, can also be set inside Telegram with /setpayment
+        sync: false
+      - key: RAZORPAY_KEY_ID     # optional - automatic payments
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false

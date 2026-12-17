@@ -19,7 +19,12 @@ routes = web.RouteTableDef()
 
 @routes.get("/", allow_head=True)
 async def root_route_handler(request):
-    return web.json_response("BenFilterBot")
+    return web.json_response("TheMovieProviderBot is running")
+
+
+@routes.get("/health", allow_head=True)
+async def health_handler(request):
+    return web.json_response({"status": "ok"})
 
 
 @routes.get(r"/watch/{path:\S+}", allow_head=True)
